@@ -1,0 +1,38 @@
+app:
+  id: "7718997282791702582"
+  name: "不要看挑战（眼动追踪版）"
+  slogan: "每张四秒，二十张一关，你能守住几颗心？"
+  description: |-
+    进入挑战后，用视线完成 20 张图片的考验。每张需要看满 4 秒，视线离开画面时暂停计时。规避胸臀区域，光圈触及标注时边缘会亮红。累计 1 秒罚时失去一颗心，保住最后一颗心看完全部图片即可过关。
+
+    两关分别是「城市漫游」和「周末来信」，共 40 张 AI 生成的日常人像。每次挑战都会重新洗牌，标准模式通关可解锁本关无限模式。
+
+    内置排行榜先比通关数，再比平均罚时。提前退出不结算。支持访客离线游玩，登录 PICO 后可参与排行榜。
+
+    大厅支持手动输入公开图库地址，读取清单并选择下载到本地。第三方关卡不参与排行榜。需使用支持眼动追踪的 PICO 设备，开始前请完成眼动校准并授权。
+  tags: [ "竞技娱乐" ]
+  category: "game"
+  icon: "assets/icon.jpg"
+  landscape: "assets/landscape.jpg"
+  detail_images:
+    - "assets/detail-1.jpg"
+    - "assets/detail-2.jpg"
+    - "assets/detail-3.jpg"
+    - "assets/detail-4.jpg"
+    - "assets/detail-5.jpg"
+    - "assets/detail-6.jpg"
+  videos: []
+version:
+  name: "V1.1.0"
+  notes: |-
+    两关共 40 张日常 AI 人像，更新了大厅和分层图标。
+    支持在线关卡的清单读取、异步下载和离线游玩。第三方关卡不参与排行榜。
+    更新隐私政策和权限提示，未登录时可以直接以访客身份体验。
+build:
+  repo_url: "https://github.com/Allen-GX/dont-look-challenge-spatial"
+  repo_visibility: "public"
+  tech_stack: "android_spatial"
+  ai_tool: "Codex CLI"
+  ai_model: "GPT-6"
+  features: [ "eye_tracking" ]
+  teammates: []
