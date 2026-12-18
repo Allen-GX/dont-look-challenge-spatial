@@ -52,7 +52,19 @@ internal object PublicFetch : Fetcher {
             .callTimeout(40, TimeUnit.SECONDS).build()
     }
 
-    override suspend fun get(url: HttpUrl, max: Int): ByteArray = suspendCancellableCoroutine { waiter ->
+    override suspend fun get(url: HttpUrl, max: Int): ByteArray {
+        try {
+            return request(url, max)
+        } catch (e: IOException) {
+            if (e is javax.net.ssl.SSLException || e.message == "Size" ||
+                e.message?.startsWith("HTTP 4") == true) throw e
+            // One short retry per transient failure. Never retry a failed integrity check.
+            delay(650)
+            return request(url, max)
+        }
+    }
+
+    private suspend fun request(url: HttpUrl, max: Int): ByteArray = suspendCancellableCoroutine { waiter ->
         require(url.isHttps && url.port == 443 && url.username.isEmpty() && url.password.isEmpty())
         val call = client.newCall(Request.Builder().url(url).header("Accept-Encoding", "identity").build())
         waiter.invokeOnCancellation { call.cancel() }

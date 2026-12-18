@@ -31,7 +31,8 @@ class WorkshopTest {
         for (input in listOf("", "http://a.test/file.json", "https://u:p@b.test/a.json",
             "https://a.test/a/../b.json", "https://a.test/%2e%2e/a.json", "https://demo.test:80/a.json",
             "https://a.test/a.json?t=key", "https://a.test/a.json#frag", "file:///data/internal",
-            "github.com/owner/repo/tree/main", "owner/.", "/repo", "a/..", "a/b/c", "a/\\b"))
+            "https://127.0.0.1/level.json", "https://127.1/level.json", "https://100.100.100.200/test.json",
+            "https://192.168.1.1/test.json", "github.com/owner/repo/tree/main", "owner/.", "/repo", "a/..", "a/b/c", "a/\\b"))
             bad { Source.from(input) }
     }
 

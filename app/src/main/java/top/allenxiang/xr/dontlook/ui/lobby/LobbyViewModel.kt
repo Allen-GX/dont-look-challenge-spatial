@@ -84,6 +84,7 @@ internal class LobbyViewModel(private val session: Session) : ViewModel() {
                 val reason = when {
                     e.message == "Capacity" -> "空间不足或已达上限，请先删除部分关卡"
                     e.message == "HTTP 404" -> "未找到清单或图片，请核对公开地址"
+                    e.message == "Size" -> "文件超过大小限制，请检查图库"
                     e is IOException -> "网络连接失败，请稍后重试"
                     else -> "地址、清单或图片校验未通过，请核对开发指南"
                 }

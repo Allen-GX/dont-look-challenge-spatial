@@ -30,8 +30,13 @@ internal data class Source(val input: String, val index: HttpUrl) {
             val value = if ("://" !in raw && raw.count { it == '/' } == 1)
                 "https://github.com/$raw" else if (raw.startsWith("github.com/")) "https://$raw" else raw
             val uri = URI(value)
-            require(uri.scheme == "https" && uri.host != null && uri.host.contains('.') &&
+            require(uri.scheme == "https" && uri.host != null && uri.host.contains('.') && !uri.host.contains(':') &&
                 uri.port in setOf(-1, 443) && uri.userInfo == null && uri.query == null && uri.fragment == null)
+            if (uri.host.all { it.isDigit() || it == '.' }) {
+                val octets = uri.host.split('.')
+                require(octets.size == 4 && octets.all { it.toIntOrNull() in 0..255 && it == it.toInt().toString() })
+                require(publicAddress(java.net.InetAddress.getByAddress(octets.map { it.toInt().toByte() }.toByteArray())))
+            }
             val parts = uri.rawPath.removePrefix("/").split('/')
             require(parts.all(section::matches))
             if (uri.host.equals("github.com", ignoreCase = true)) {
@@ -151,6 +156,7 @@ internal object Catalog {
             require(items.none { it.ratio == "3:4" } || items.all { it.ratio == "3:4" })
             val json = JSONObject().put("version", 1).put("name", book)
                 .put("levels", org.json.JSONArray().put(value)).toString()
+            require(json.toByteArray().size <= MAX_INDEX)
             RemoteLevel(source, book, id, name, items, json)
         }
     }
