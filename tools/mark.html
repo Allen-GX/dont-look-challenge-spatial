@@ -79,6 +79,17 @@ label input { width:100%; background:#17161a; font-weight:500; font-size:15px; c
   #intro { margin-top:36px }
   #filename { max-width:47vw }
 }
+#join { width:min(620px,92vw); max-height:90vh; background:var(--panel); color:inherit; border:1px solid var(--line); border-radius:22px; padding:25px }
+#join::backdrop { background:#000a; backdrop-filter:blur(6px) }
+#join label { margin:15px 0 20px }
+#join p { color:var(--quiet); font-size:14px }
+#join .bad { color:#ffaba3 }
+#orderedLevels { max-height:min(42vh,410px); overflow-y:auto; margin:10px 0 }
+#orderedLevels .line { min-height:58px; border-top:1px solid var(--line); padding:8px 0 }
+#orderedLevels strong { flex:1; overflow-wrap:anywhere }
+#orderedLevels small { display:block }
+#orderedLevels button { padding:6px 11px }
+#orderedLevels b { color:var(--gold); font-variant-numeric:tabular-nums }
 </style>
 </head>
 <body>
@@ -90,6 +101,7 @@ label input { width:100%; background:#17161a; font-weight:500; font-size:15px; c
     <h1>图库标注</h1><small>不要看挑战</small>
   </div>
   <div class="group">
+    <button id="joinOpen">合并成系列</button>
     <button id="open">选择图片</button>
     <button id="resume" disabled>恢复草稿</button>
     <button id="save" disabled>保存草稿</button>
@@ -103,12 +115,12 @@ label input { width:100%; background:#17161a; font-weight:500; font-size:15px; c
 <section id="intro">
   <b>DON’T LOOK　/　01</b>
   <h2>框出要避开的区域</h2>
-  <p>选好图片，逐张画框，导出可直接放进仓库的关卡清单。</p>
+  <p>先为每关导出一份清单。制作多关时，点「合并成系列」排序后一起发布。</p>
   <button id="start" class="primary">选择本地图片　＋</button>
   <div class="steps">
     <div><b>01　选图</b><p>准备 20 到 60 张 JPG 或 PNG，放在 <code>images</code> 目录下。建议统一比例。</p></div>
     <div><b>02　标注</b><p>拖动画出 1 到 8 个区域。方向键切图，随时可将当前图片设为封面。</p></div>
-    <div><b>03　发布</b><p>把 <code>dontlook.json</code> 和 <code>images</code> 目录一起放在公开仓库根目录。</p></div>
+    <div><b>03　发布</b><p>发布 <code>dontlook.json</code> 和 <code>images</code> 后，玩家输入 <code>github.com/user/repo</code> 即可下载整个系列。</p></div>
   </div>
 </section>
 <main id="editor" hidden>
@@ -129,7 +141,7 @@ label input { width:100%; background:#17161a; font-weight:500; font-size:15px; c
   <aside>
     <div class="card">
       <h2>关卡信息</h2>
-      <label>图库名称<input id="album" maxlength="24" value="我的图库"></label>
+      <label>系列名称<input id="album" maxlength="24" value="我的图库"></label>
       <div class="fields">
         <label>关卡名称<input id="title" maxlength="24" value="街头散步"></label>
         <label>关卡 ID<input id="slug" maxlength="40" value="walk" autocomplete="off" spellcheck="false"></label>
@@ -146,6 +158,25 @@ label input { width:100%; background:#17161a; font-weight:500; font-size:15px; c
     </div>
   </aside>
 </main>
+<dialog id="join" aria-labelledby="joinTitle">
+  <div class="line">
+    <h2 id="joinTitle">合并成系列</h2>
+    <button id="closeJoin">关闭</button>
+  </div>
+  <p>选择已导出的关卡清单，按下方顺序组成一个系列。保留原图文件和相对路径。</p>
+  <label>系列名称<input id="seriesTitle" maxlength="24" placeholder="给这一组关卡起个名字"></label>
+  <input type="file" id="parts" accept=".json" multiple hidden>
+  <div class="line">
+    <button id="addParts">＋ 添加清单</button>
+    <small id="summary">0 关</small>
+  </div>
+  <div id="orderedLevels"></div>
+  <p id="joinStatus" role="status">一次可选择多个 JSON 文件，最多合并 12 关。</p>
+  <div class="line">
+    <button id="clearParts" disabled>清空列表</button>
+    <button id="exportSeries" class="primary" disabled>导出系列清单</button>
+  </div>
+</dialog>
 <script>
 "use strict"
 const $ = id => document.getElementById(id)
@@ -166,8 +197,8 @@ function validZone(z) {
 function metadata() {
   const [name, title, id] = fields.map(k => $(k).value.trim())
   for (const label of [name,title]) {
-    verify(label && label.length<=24 && !/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(label),
-           "请输入可读的图库和关卡名称，最多 24 字")
+    verify(validName(label),
+           "请输入可读的系列和关卡名称，最多 24 字")
   }
   verify(/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(id),"关卡 ID 以英文字母或数字开头，可用短横线和下划线")
   return {name,title,id}
@@ -411,7 +442,7 @@ $("cover").onclick = ()=>{ cover=index; edited(); render() }
 $("undo").onclick = undo
 fields.forEach(k=>$(k).oninput=edited)
 window.addEventListener("keydown",e=>{
-  if (busy || !photos.length || e.target.tagName==="INPUT") return
+  if ($("join").open || busy || !photos.length || e.target.tagName==="INPUT") return
   if (e.key==="Escape") { draftRect=null; draw(); return }
   if (draftRect) return
   if (e.key==="ArrowRight") go(index+1)
@@ -499,6 +530,120 @@ $("resume").onclick = ()=>$("draft").click()
 $("files").onchange = e=>{ openPhotos(e.target.files); e.target.value="" }
 $("draft").onchange = e=>{ restore(e.target.files[0]); e.target.value="" }
 for (const k of ["save","csv","publish"]) $(k).onclick = ()=>write(k)
+
+const chapters = []
+let joining = false
+function joinStatus(text, bad=false) {
+  $("joinStatus").textContent = text
+  $("joinStatus").className = bad ? "bad" : ""
+}
+function validName(name) {
+  return typeof name==="string" && name.trim()===name && name.length>0 && name.length<=24 &&
+    !/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(name)
+}
+function normalizeChapter(level) {
+  const {id,name,photos} = level
+  verify(typeof id==="string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(id) && validName(name),"关卡名称或 ID 无效")
+  verify(Array.isArray(photos) && photos.length>=20 && photos.length<=60, name+" 需要 20 至 60 张图")
+  const items = photos.map(({path,sha256,ratio,zones})=>{
+    verify(typeof path==="string" && path.length<=200 && /\.(jpg|jpeg|png)$/i.test(path) &&
+      path.split("/").every(s=>/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$/.test(s)),name+" 中有无效图片路径")
+    verify(typeof sha256==="string" && /^[a-f0-9]{64}$/.test(sha256) && ["3:4","9:16","16:9"].includes(ratio),path+" 的哈希或比例无效")
+    verify(Array.isArray(zones) && zones.length>=1 && zones.length<=8 && zones.every(validZone),path+" 的标注无效")
+    return {path,sha256,ratio,zones}
+  })
+  verify(new Set(items.map(p=>p.sha256)).size===items.length && new Set(items.map(p=>p.path)).size===items.length,name+" 中有重复图片")
+  verify(!items.some(p=>p.ratio==="3:4") || items.every(p=>p.ratio==="3:4"),name+" 中的 3:4 图片应独立成关")
+  return {id,name,photos:items}
+}
+function drawSeries() {
+  $("orderedLevels").replaceChildren()
+  $("summary").textContent = chapters.length+" 关　·　"+chapters.reduce((n,c)=>n+c.photos.length,0)+" 张"
+  $("clearParts").disabled = $("exportSeries").disabled = joining || !chapters.length
+  $("addParts").disabled = joining || chapters.length>=12
+  chapters.forEach((c,i)=>{
+    const row = document.createElement("div")
+    row.className = "line"
+    const number = document.createElement("b")
+    number.textContent = String(i+1).padStart(2,"0")
+    const title = document.createElement("strong")
+    title.textContent = c.name
+    const note = document.createElement("small")
+    note.textContent = "ID "+c.id+"　·　"+c.photos.length+" 张"
+    title.append(note)
+    row.append(number,title)
+    for (const [text,delta] of [["上移",-1],["下移",1],["移除",0]]) {
+      const button = document.createElement("button")
+      button.textContent = text
+      button.setAttribute("aria-label",text+" "+c.name)
+      button.disabled = joining || i+delta<0 || i+delta>=chapters.length
+      button.onclick = ()=>{
+        chapters.splice(i,1)
+        if (delta) chapters.splice(i+delta,0,c)
+        drawSeries()
+        joinStatus("大厅会按上方顺序显示关卡。")
+      }
+      row.append(button)
+    }
+    $("orderedLevels").append(row)
+  })
+}
+async function addParts(files) {
+  if (!files.length || joining) return
+  joining = true
+  drawSeries()
+  try {
+    verify(files.length+chapters.length<=12,"一个系列最多 12 关")
+    const next = chapters.slice()
+    const paths = new Map()
+    let proposed = ""
+    for (const file of files) {
+      verify(file.size<=512*1024,"清单过大")
+      const data = JSON.parse(await file.text())
+      verify(data.version===1 && validName(data.name) && Array.isArray(data.levels) && data.levels.length,
+        "请选择已导出的清单文件，草稿需要先恢复并导出")
+      if (!proposed) proposed = data.name
+      verify(next.length+data.levels.length<=12,"一个系列最多 12 关")
+      for (const item of data.levels) {
+        const c = normalizeChapter(item)
+        verify(!next.some(p=>p.id===c.id),"关卡 ID 重复，请先修改 "+c.id)
+        next.push(c)
+      }
+    }
+    for (const c of next) for (const p of c.photos) {
+      verify(!paths.has(p.path) || paths.get(p.path)===p.sha256,"同一路径指向了不同图片，请检查 "+p.path)
+      paths.set(p.path,p.sha256)
+    }
+    if (!$("seriesTitle").value.trim()) $("seriesTitle").value = proposed
+    chapters.splice(0,chapters.length,...next)
+    joinStatus("可继续添加或调整顺序，确认后导出系列清单。")
+  } catch (e) {
+    joinStatus(e instanceof SyntaxError || e instanceof TypeError ? "无法读取清单，请检查 JSON 格式" : e.message,true)
+  } finally {
+    joining = false
+    drawSeries()
+  }
+}
+$("joinOpen").onclick = ()=>$("join").showModal()
+$("closeJoin").onclick = ()=>$("join").close()
+$("addParts").onclick = ()=>$("parts").click()
+$("parts").onchange = e=>{ addParts([...e.target.files]); e.target.value="" }
+$("clearParts").onclick = ()=>{
+  chapters.length = 0
+  $("seriesTitle").value = ""
+  drawSeries()
+  joinStatus("已清空列表，原文件保持不变。")
+}
+$("exportSeries").onclick = ()=>{
+  try {
+    const name = $("seriesTitle").value.trim()
+    verify(validName(name),"请填写系列名称，最多 24 字")
+    const body = JSON.stringify({version:1,name,levels:chapters})+"\n"
+    verify(new TextEncoder().encode(body).length<=512*1024,"清单超过 512 KiB，请减少关卡或图片")
+    download("dontlook.json",body,"application/json")
+    joinStatus("已导出 "+chapters.length+" 关。将 dontlook.json 和所有图片按相对路径一起发布。")
+  } catch(e) { joinStatus(e.message,true) }
+}
 </script>
 </body>
 </html>

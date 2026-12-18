@@ -66,6 +66,12 @@ fun Glyph(name: String, color: Color, side: Int) {
             drawPath(line, color, style = Stroke(1.8f*q, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
         when (name) {
+            "series" -> {
+                path(2 to 7, 12 to 2, 22 to 7, 12 to 12, 2 to 7)
+                path(2 to 12, 12 to 17, 22 to 12)
+                path(2 to 17, 12 to 22, 22 to 17)
+            }
+            "plus" -> { path(4 to 12, 20 to 12); path(12 to 4, 12 to 20) }
             "link" -> { path(5 to 19, 18 to 6); path(7 to 6, 18 to 6, 18 to 17) }
             "down" -> path(5 to 9, 12 to 16, 19 to 9)
             "up" -> path(5 to 15, 12 to 8, 19 to 15)

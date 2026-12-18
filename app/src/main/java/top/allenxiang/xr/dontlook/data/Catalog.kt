@@ -22,32 +22,54 @@ private val hash = Regex("[a-f0-9]{64}")
 internal fun sha256(bytes: ByteArray): String =
     MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
-internal data class Source(val input: String, val index: HttpUrl) {
+/** The address identifies the complete series. Short forms and HTTPS aliases share one cache. */
+@ConsistentCopyVisibility
+internal data class Source private constructor(val input: String, val index: HttpUrl) {
+    val key = sha256((if (index.host == "raw.githubusercontent.com" && input.startsWith("github.com/"))
+        input.lowercase() else index.toString()).toByteArray())
+
     companion object {
+        private fun github(owner: String, repo: String): Source {
+            val name = repo.removeSuffix(".git")
+            require(section.matches(owner) && section.matches(name))
+            val path = "$owner/$name"
+            return Source("github.com/$path", "https://raw.githubusercontent.com/$path/main/dontlook.json".toHttpUrl())
+        }
+
         fun from(text: String): Source {
             val raw = text.trim().trimEnd('/')
-            require(raw.length in 3..360 && raw.none { it.isWhitespace() || it.isISOControl() }) { "请填写有效的公开地址" }
-            val value = if ("://" !in raw && raw.count { it == '/' } == 1)
-                "https://github.com/$raw" else if (raw.startsWith("github.com/")) "https://$raw" else raw
+            require(raw.length in 3..360 && raw.none { it.isWhitespace() || it.isISOControl() })
+            val value = when {
+                "://" in raw -> raw
+                raw.startsWith("github/", true) && raw.count { it == '/' } == 2 ->
+                    "https://github.com/" + raw.substringAfter('/')
+                '.' !in raw.substringBefore('/') && raw.count { it == '/' } == 1 ->
+                    "https://github.com/$raw" // V1.1 owner/repository
+                else -> "https://$raw"
+            }
             val uri = URI(value)
-            require(uri.scheme == "https" && uri.host != null && uri.host.contains('.') && !uri.host.contains(':') &&
+            val host = requireNotNull(uri.host).lowercase()
+            require(uri.scheme.equals("https", true) && '.' in host && ':' !in host && !host.endsWith('.') &&
                 uri.port in setOf(-1, 443) && uri.userInfo == null && uri.query == null && uri.fragment == null)
-            if (uri.host.all { it.isDigit() || it == '.' }) {
-                val octets = uri.host.split('.')
+            if (host.all { it.isDigit() || it == '.' }) {
+                val octets = host.split('.')
                 require(octets.size == 4 && octets.all { it.toIntOrNull() in 0..255 && it == it.toInt().toString() })
                 require(publicAddress(java.net.InetAddress.getByAddress(octets.map { it.toInt().toByte() }.toByteArray())))
             }
-            val parts = uri.rawPath.removePrefix("/").split('/')
+            val parts = if (uri.rawPath.isEmpty()) emptyList() else uri.rawPath.removePrefix("/").split('/')
             require(parts.all(section::matches))
-            if (uri.host.equals("github.com", ignoreCase = true)) {
+            if (host == "github.com" || host == "www.github.com") {
                 require(parts.size == 2)
-                val repo = parts[0] + "/" + parts[1].removeSuffix(".git")
-                require(section.matches(repo.substringAfter('/')))
-                return Source(repo, "https://raw.githubusercontent.com/$repo/main/dontlook.json".toHttpUrl())
+                return github(parts.first(), parts.last())
             }
-            require(parts.last().endsWith(".json"))
-            val url = value.toHttpUrl()
-            return Source(url.toString(), url)
+            val full = if (parts.lastOrNull()?.endsWith(".json") == true) parts else parts + "dontlook.json"
+            if (host == "raw.githubusercontent.com" && full.size == 4 &&
+                full[2] == "main" && full[3] == "dontlook.json") return github(full[0], full[1])
+            val url = "https://$host/".plus(full.joinToString("/")).toHttpUrl()
+            val address = url.toString().removePrefix("https://")
+            val directory = address.removeSuffix("/dontlook.json")
+            // A folder ending in .json would otherwise be reparsed as a manifest on update.
+            return Source(if (directory.endsWith(".json")) address else directory, url)
         }
     }
 }
@@ -82,12 +104,9 @@ internal data class Item(val path: String, val sha: String, val ratio: String, v
     }
 }
 
-internal data class RemoteLevel(
-    val source: Source, val book: String, val id: String, val name: String,
-    val items: List<Item>, val json: String
-) {
-    val key = sha256((source.index.toString() + "#" + id).toByteArray())
-    val panel: Frame = if (items.any { it.frame == Frame.WIDE }) Frame.WIDE else items.first().frame
+internal data class RemoteLevel(val id: String, val name: String, val items: List<Item>) {
+    val panel = if (items.any { it.frame == Frame.WIDE }) Frame.WIDE else items.first().frame
+
     fun cached(folder: File): LocalLevel {
         val photos = items.map { item ->
             val file = folder.resolve(item.sha)
@@ -95,14 +114,28 @@ internal data class RemoteLevel(
             val frame = if (panel == Frame.WIDE && item.frame == Frame.PORTRAIT) Frame.INSET else item.frame
             Photo(item.path, frame, item.zones, file)
         }
-        return LocalLevel(key, source.input, book, name, panel, photos)
+        return LocalLevel(id, name, panel, photos)
     }
 }
 
-internal data class LocalLevel(
-    val key: String, val source: String, val book: String, val name: String,
-    val panel: Frame, val photos: List<Photo>
-)
+internal data class RemoteSeries(
+    val source: Source, val name: String, val levels: List<RemoteLevel>, val json: String
+) {
+    val key get() = source.key
+    val count = levels.sumOf { it.items.size }
+    fun cached(folder: File) = LocalSeries(key, source.input, name, levels.map { it.cached(folder) })
+}
+
+internal data class LocalLevel(val id: String, val name: String, val panel: Frame, val photos: List<Photo>)
+
+internal data class LocalSeries(
+    val key: String, val source: String, val name: String, val levels: List<LocalLevel>,
+    val legacy: Boolean = false
+) {
+    init { require(levels.isNotEmpty()) }
+    val count = levels.sumOf { it.photos.size }
+    val summary get() = "${levels.size} 关  ·  $count 张"
+}
 
 internal object Catalog {
     private fun title(raw: String): String {
@@ -134,7 +167,7 @@ internal object Catalog {
         require(!quoted && depth == 0 && raw.trim().let { it.startsWith('{') && it.endsWith('}') })
     }
 
-    fun parse(source: Source, raw: String): List<RemoteLevel> {
+    fun parse(source: Source, raw: String): RemoteSeries {
         require(raw.toByteArray().size in 1..MAX_INDEX)
         checkDepth(raw)
         val root = JSONObject(raw)
@@ -143,7 +176,7 @@ internal object Catalog {
         val levels = root.getJSONArray("levels")
         require(levels.length() in 1..12)
         val ids = mutableSetOf<String>()
-        return List(levels.length()) { n ->
+        val chapters = List(levels.length()) { n ->
             val value = levels.getJSONObject(n)
             val id = value.getString("id")
             require(slug.matches(id) && ids.add(id))
@@ -154,10 +187,8 @@ internal object Catalog {
             require(items.distinctBy { it.sha }.size == items.size && items.distinctBy { it.path }.size == items.size)
             // Preserve the legacy 16:9 chapter's portrait insets. A 3:4 chapter is always uniform.
             require(items.none { it.ratio == "3:4" } || items.all { it.ratio == "3:4" })
-            val json = JSONObject().put("version", 1).put("name", book)
-                .put("levels", org.json.JSONArray().put(value)).toString()
-            require(json.toByteArray().size <= MAX_INDEX)
-            RemoteLevel(source, book, id, name, items, json)
+            RemoteLevel(id, name, items)
         }
+        return RemoteSeries(source, book, chapters, raw)
     }
 }

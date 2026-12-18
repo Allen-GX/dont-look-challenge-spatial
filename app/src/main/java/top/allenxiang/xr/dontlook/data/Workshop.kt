@@ -120,39 +120,64 @@ internal class Workshop(
     private val fetcher: Fetcher = PublicFetch,
     private val verifyPicture: (File, Item) -> Unit = ::checkPicture
 ) {
+    private data class Entry(val folder: File, val series: RemoteSeries, val legacy: Boolean)
     private val lock = Mutex()
     private val allowed = Regex("[a-f0-9]{64}")
     private fun folders() = root.listFiles().orEmpty().filter { it.isDirectory && allowed.matches(it.name) }
     private fun size(dir: File) = dir.listFiles().orEmpty().sumOf { it.length() }
 
+    // Only completed directories can be selected. A process death during a swap leaves
+    // either a complete new directory or the old one under .backup.
     private fun recover() {
         check(root.isDirectory || root.mkdirs())
         root.listFiles().orEmpty().forEach { file ->
             val key = file.name.substringBefore('.')
             if (!allowed.matches(key)) return@forEach
             when (file.name) {
-                "$key.partial" -> file.deleteRecursively()
+                "$key.partial", "$key.deleted" -> file.deleteRecursively()
                 "$key.backup" -> if (root.resolve(key).exists()) file.deleteRecursively()
                     else check(file.renameTo(root.resolve(key)))
             }
         }
     }
 
-    suspend fun installed(): List<LocalLevel> = withContext(Dispatchers.IO) {
+    private fun entries(): List<Entry> {
+        recover()
+        return folders().sortedByDescending { it.lastModified() }.mapNotNull { folder ->
+            runCatching {
+                val source = Source.from(folder.resolve("origin").readText())
+                val legacy = !folder.resolve("series.json").isFile
+                val json = folder.resolve(if (legacy) "level.json" else "series.json")
+                require(json.length() in 1..MAX_INDEX.toLong())
+                val series = Catalog.parse(source, json.readText())
+                if (legacy) {
+                    val id = series.levels.single().id
+                    require(folder.name == sha256((source.index.toString() + "#" + id).toByteArray()))
+                } else require(folder.name == series.key)
+                Entry(folder, series, legacy)
+            }.getOrNull()
+        }
+    }
+
+    /** V1.1 wrote a separate directory for each chapter. Group those by source even offline.
+     * The first successful series sync supersedes the group without fetching unchanged files. */
+    suspend fun installed(): List<LocalSeries> = withContext(Dispatchers.IO) {
         lock.withLock {
-            recover()
-            folders().sortedByDescending { it.lastModified() }.mapNotNull { folder ->
-                runCatching {
-                    val source = Source.from(folder.resolve("origin").readText())
-                    val level = Catalog.parse(source, folder.resolve("level.json").readText()).single()
-                    require(folder.name == level.key)
-                    level.cached(folder)
+            entries().groupBy { it.series.key }.values.mapNotNull { group ->
+                val complete = group.firstOrNull { !it.legacy }
+                if (complete != null) return@mapNotNull runCatching {
+                    complete.series.cached(complete.folder)
                 }.getOrNull()
+                val first = group.first().series
+                val levels = group.mapNotNull { old ->
+                    runCatching { old.series.levels.single().cached(old.folder) }.getOrNull()
+                }.distinctBy { it.id }.sortedWith(compareBy({ it.id.toIntOrNull() ?: Int.MAX_VALUE }, { it.id }))
+                if (levels.isEmpty()) null else LocalSeries(first.key, first.source.input, first.name, levels, legacy = true)
             }
         }
     }
 
-    suspend fun inspect(input: String): List<RemoteLevel> = withContext(Dispatchers.IO) {
+    suspend fun inspect(input: String): RemoteSeries = withContext(Dispatchers.IO) {
         val src = Source.from(input)
         val bytes = fetcher.get(src.index, MAX_INDEX)
         Catalog.parse(src, bytes.decodeToString(throwOnInvalidSequence = true))
@@ -161,51 +186,72 @@ internal class Workshop(
     suspend fun remove(key: String) = withContext(Dispatchers.IO) {
         require(allowed.matches(key))
         lock.withLock {
-            recover()
-            check(root.resolve(key).deleteRecursively())
+            val owned = entries().filter { it.series.key == key }.map { it.folder }
+            val targets = (owned + root.resolve(key)).distinct().filter { it.exists() }
+            val renamed = mutableMapOf<File, File>()
+            try {
+                for (folder in targets) {
+                    val deleted = root.resolve(folder.name + ".deleted")
+                    check(folder.renameTo(deleted))
+                    renamed[folder] = deleted
+                }
+            } catch (error: Exception) {
+                renamed.forEach { (folder, deleted) -> check(deleted.renameTo(folder)) }
+                throw error
+            }
+            renamed.values.forEach { it.deleteRecursively() }
         }
     }
 
-    suspend fun install(level: RemoteLevel, progress: (Int, Int) -> Unit): LocalLevel =
+    suspend fun install(series: RemoteSeries, progress: (Int, Int) -> Unit): LocalSeries =
         withContext(Dispatchers.IO) {
             lock.withLock {
-                recover()
-                val live = root.resolve(level.key)
-                val tmp = root.resolve(level.key + ".partial")
-                val backup = root.resolve(level.key + ".backup")
-                val others = folders().filter { it != live }
-                check(others.size < MAX_STORED) { "Capacity" }
-                val budget = minOf(MAX_LEVEL, MAX_STORAGE - others.sumOf { size(it) } - MAX_INDEX,
+                val records = entries()
+                val current = records.filter { it.series.key == series.key }
+                val otherLevels = records.filter { it.series.key != series.key }.sumOf { it.series.levels.size }
+                check(otherLevels + series.levels.size <= MAX_STORED) { "Capacity" }
+                val live = root.resolve(series.key)
+                val tmp = root.resolve(series.key + ".partial")
+                val backup = root.resolve(series.key + ".backup")
+                val previous = (current.map { it.folder } + live).distinct()
+                val others = folders().filterNot { it in previous }
+                val budget = minOf(MAX_STORAGE - others.sumOf { size(it) } - MAX_INDEX,
                     root.usableSpace - 32L * 1024 * 1024)
                 check(budget > 0) { "Capacity" }
                 check(tmp.mkdir())
                 try {
+                    val files = series.levels.flatMap { it.items }.groupBy { it.sha }.values.toList()
                     val index = AtomicInteger()
                     val completed = AtomicInteger()
                     val total = AtomicLong()
-                    progress(0, level.items.size)
+                    progress(0, series.count)
                     coroutineScope {
                         repeat(3) {
                             launch {
                                 while (true) {
                                     ensureActive()
-                                    val item = level.items.getOrNull(index.getAndIncrement()) ?: break
-                                    val old = live.resolve(item.sha)
-                                    val reused = if (old.isFile && old.length() in 1..MAX_IMAGE.toLong())
-                                        old.readBytes().takeIf { sha256(it) == item.sha } else null
-                                    val bytes = reused ?: fetcher.get(requireNotNull(level.source.index.resolve(item.path)), MAX_IMAGE)
+                                    val matches = files.getOrNull(index.getAndIncrement()) ?: break
+                                    val item = matches.first()
+                                    val old = previous.asSequence().map { it.resolve(item.sha) }
+                                        .firstOrNull { it.isFile && it.length() in 1..MAX_IMAGE.toLong() }
+                                    val reused = old?.readBytes()?.takeIf { sha256(it) == item.sha }
+                                    val bytes = reused ?: fetcher.get(requireNotNull(series.source.index.resolve(item.path)), MAX_IMAGE)
                                     require(bytes.size in 1..MAX_IMAGE && sha256(bytes) == item.sha)
                                     check(total.addAndGet(bytes.size.toLong()) <= budget) { "Capacity" }
                                     val file = tmp.resolve(item.sha)
                                     file.writeBytes(bytes)
-                                    verifyPicture(file, item)
-                                    progress(completed.incrementAndGet(), level.items.size)
+                                    matches.distinctBy { it.ratio to it.path.endsWith(".png", true) }
+                                        .forEach { verifyPicture(file, it) }
+                                    progress(completed.addAndGet(matches.size), series.count)
                                 }
                             }
                         }
                     }
-                    tmp.resolve("level.json").writeText(level.json)
-                    tmp.resolve("origin").writeText(level.source.input)
+                    for (level in series.levels) {
+                        check(level.items.sumOf { tmp.resolve(it.sha).length() } <= MAX_LEVEL) { "Capacity" }
+                    }
+                    tmp.resolve("series.json").writeText(series.json)
+                    tmp.resolve("origin").writeText(series.source.input)
                     ensureActive()
                     if (live.exists()) check(live.renameTo(backup))
                     if (!tmp.renameTo(live)) {
@@ -213,7 +259,8 @@ internal class Workshop(
                         error("Commit")
                     }
                     backup.deleteRecursively()
-                    level.cached(live)
+                    current.filter { it.legacy }.forEach { it.folder.deleteRecursively() }
+                    series.cached(live)
                 } finally {
                     tmp.deleteRecursively()
                 }

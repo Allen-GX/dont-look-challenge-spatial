@@ -24,6 +24,11 @@ class WorkshopTest {
     @Test fun urlNormalizationAndUntrustedInput() {
         assertEquals(source, Source.from(" https://github.com/Allen-GX/dont-look-challenge-spatial.git/ "))
         assertEquals(source, Source.from("github.com/Allen-GX/dont-look-challenge-spatial"))
+        assertEquals(source, Source.from("github/Allen-GX/dont-look-challenge-spatial"))
+        assertEquals(source, Source.from("https://www.github.com/Allen-GX/dont-look-challenge-spatial/"))
+        assertEquals(source, Source.from(source.index.toString()))
+        assertEquals(source.key, Source.from("github/allen-gx/Dont-Look-Challenge-Spatial.git").key)
+        assertEquals("github.com/Allen-GX/dont-look-challenge-spatial", source.input)
         assertEquals("https://raw.githubusercontent.com/Allen-GX/dont-look-challenge-spatial/main/dontlook.json",
             source.index.toString())
         assertEquals("https://demo.example.org/pack/a.json",
@@ -32,7 +37,9 @@ class WorkshopTest {
             "https://a.test/a/../b.json", "https://a.test/%2e%2e/a.json", "https://demo.test:80/a.json",
             "https://a.test/a.json?t=key", "https://a.test/a.json#frag", "file:///data/internal",
             "https://127.0.0.1/level.json", "https://127.1/level.json", "https://100.100.100.200/test.json",
-            "https://192.168.1.1/test.json", "github.com/owner/repo/tree/main", "owner/.", "/repo", "a/..", "a/b/c", "a/\\b"))
+            "https://192.168.1.1/test.json", "github.com/owner/repo/tree/main", "owner/.", "/repo", "a/..", "a/b/c", "a/\\b", "github/foo/repo/extra", "github.com/repo",
+            "github/user/..", "github.com/@foo/repo", "demo.example.org/../a", "user:pass@demo.org/test",
+            "example.com//dir", "demo.test:8443/dir", "example.com/?a=secret", "127.1/series", "0.0.0.0"))
             bad { Source.from(input) }
     }
 
@@ -46,7 +53,7 @@ class WorkshopTest {
     }
 
     @Test fun publishedIndexMatchesExactlyTheSelectedOriginals() {
-        val levels = Catalog.parse(source, raw)
+        val levels = Catalog.parse(source, raw).levels
         assertEquals(6, levels.size)
         val items = levels.flatMap { it.items }
         assertEquals(180, items.size)
@@ -95,11 +102,15 @@ class WorkshopTest {
     private class LocalFetch(val root: File) : Fetcher {
         var bad = false
         var stuck = false
-        var bytes = AtomicInteger()
+        val waiting = CompletableDeferred<Unit>()
+        val bytes = AtomicInteger()
         override suspend fun get(url: HttpUrl, max: Int): ByteArray {
             assertEquals("raw.githubusercontent.com", url.host)
             val relative = url.encodedPath.substringAfter("/main/")
-            if (stuck) awaitCancellation()
+            if (stuck) {
+                waiting.complete(Unit)
+                awaitCancellation()
+            }
             val file = root.resolve(relative)
             require(file.canonicalFile.toPath().startsWith(root.toPath()))
             val data = if (bad) byteArrayOf(11, 22) else file.readBytes()
@@ -108,59 +119,155 @@ class WorkshopTest {
         }
     }
 
-    @Test fun allSixImportOfflinePlayUpdateAndDelete() = runBlocking {
-        val folder = Files.createTempDirectory("dontlook-test").toFile()
-        try {
-            val web = LocalFetch(root)
-            val cache = Workshop(folder, web) { _, _ -> }
-            val levels = cache.inspect(source.input)
-            assertEquals(raw.toByteArray().size, web.bytes.get())
-            val first = levels.first()
-            for (level in levels) {
-                val count = AtomicInteger()
-                val stored = cache.install(level) { n, _ -> count.updateAndGet { maxOf(it, n) } }
-                assertEquals(level.items.size, count.get())
-                assertTrue(stored.photos.all { it.localFile?.isFile == true })
-                val deck = photoDeck(stored.photos, Random(0))
-                assertEquals(ROUNDS, deck.distinctBy { it.asset }.size)
-                if (stored.panel == Frame.WIDE) {
-                    assertEquals(17, deck.count { it.frame == Frame.WIDE })
-                    assertEquals(3, deck.count { it.frame == Frame.INSET })
-                }
+    @Test fun selfHostedSeriesUsesTheSameDirectoryConvention() = runBlocking {
+        val page = Source.from("demo.example.org/collections/spring")
+        val full = "https://demo.example.org/collections/spring/dontlook.json"
+        for (name in listOf(full, "https://Demo.Example.org:443/collections/spring/", page.input + "/"))
+            assertEquals(page, Source.from(name))
+        assertEquals(full, page.index.toString())
+        assertEquals("https://demo.example.org/dontlook.json", Source.from("demo.example.org").index.toString())
+        assertEquals("https://demo.example.org/p.json", Source.from("demo.example.org/p.json").index.toString())
+        val nested = Source.from("demo.example.org/summer.json/dontlook.json")
+        assertEquals(nested, Source.from(nested.input))
+        assertNotEquals(page.key, Source.from("demo.example.org/collections/Spring").key)
+        assertNotEquals(page.key, Source.from("demo.example.org/collections/night").key)
+        val photo = "https://demo.example.org/collections/spring/images/01.jpg"
+        assertEquals(photo, page.index.resolve("images/01.jpg").toString())
+        val fake = object : Fetcher {
+            override suspend fun get(url: HttpUrl, max: Int): ByteArray {
+                assertEquals(full, url.toString())
+                return raw.toByteArray()
             }
-            val before = web.bytes.get()
-            web.bad = true
-            cache.install(first) { _, _ -> }
-            assertEquals(before, web.bytes.get())
-            val reloaded = Workshop(folder, web) { _, _ -> }.installed()
-            assertEquals(6, reloaded.size)
-            assertEquals(180, reloaded.sumOf { it.photos.size })
-            cache.remove(first.key)
-            assertEquals(5, cache.installed().size)
-            assertFalse(folder.resolve(first.key).exists())
-        } finally { folder.deleteRecursively() }
-        Unit
+        }
+        val parsed = Workshop(root, fake).inspect(page.input)
+        assertEquals(6, parsed.levels.size)
+        assertEquals(180, parsed.count)
     }
 
-    @Test fun failedAndCancelledRefreshLeavePriorVersionIntact() = runBlocking {
-        val folder = Files.createTempDirectory("dontlook-atomic").toFile()
+    private fun inCache(block: suspend (File, LocalFetch, Workshop) -> Unit) = runBlocking {
+        val folder = Files.createTempDirectory("dontlook-series").toFile()
         try {
             val web = LocalFetch(root)
-            val cache = Workshop(folder, web) { _, _ -> }
-            val level = cache.inspect(source.input).first()
-            val saved = cache.install(level) { _, _ -> }
-            val updated = level.copy(items = level.items.reversed().map { it.copy(sha = "0".repeat(64)) })
-            web.bad = true
-            assertTrue(runCatching { cache.install(updated) { _, _ -> } }.isFailure)
-            web.stuck = true
-            val job = launch { cache.install(updated) { _, _ -> } }
-            delay(60)
-            job.cancelAndJoin()
-            assertEquals(saved, cache.installed().single())
-            assertEquals(listOf(level.key), folder.list()!!.toList())
-            assertTrue(folder.resolve(level.key).renameTo(folder.resolve(level.key + ".backup")))
-            assertEquals(saved, cache.installed().single())
+            block(folder, web, Workshop(folder, web) { _, _ -> })
         } finally { folder.deleteRecursively() }
-        Unit
+    }
+
+    @Test fun oneImportOneSelectionOneDeleteForSixChapters() = inCache { folder, web, cache ->
+        val series = cache.inspect(source.input)
+        assertEquals(raw.toByteArray().size, web.bytes.get())
+        assertEquals(6, series.levels.size)
+        assertEquals(180, series.count)
+        val count = AtomicInteger()
+        val whole = cache.install(series) { n, total ->
+            assertEquals(180, total)
+            count.updateAndGet { maxOf(it, n) }
+        }
+        assertEquals(180, count.get())
+        assertEquals(1, cache.installed().size)
+        assertEquals(whole, cache.installed().single())
+        assertEquals(series.levels.map { it.id }, whole.levels.map { it.id })
+        for (stored in whole.levels) {
+            assertTrue(stored.photos.all { it.localFile?.isFile == true })
+            val deck = photoDeck(stored.photos, Random(0))
+            assertEquals(ROUNDS, deck.distinctBy { it.asset }.size)
+            if (stored.panel == Frame.WIDE) {
+                assertEquals(17, deck.count { it.frame == Frame.WIDE })
+                assertEquals(3, deck.count { it.frame == Frame.INSET })
+            }
+        }
+        val before = web.bytes.get()
+        web.bad = true
+        cache.install(series) { _, _ -> }
+        assertEquals(before, web.bytes.get())
+        val reloaded = Workshop(folder, web) { _, _ -> }.installed().single()
+        assertEquals(180, reloaded.count)
+        cache.remove(series.key)
+        assertTrue(cache.installed().isEmpty())
+        assertTrue(folder.list()!!.isEmpty())
+    }
+
+    @Test fun failedOrCancelledLastChapterNeverReplacesEarlierChapters() = inCache { folder, web, cache ->
+        val series = cache.inspect(source.input)
+        val previous = cache.install(series) { _, _ -> }
+        val changed = JSONObject(raw).put("name", "更新版")
+        val levels = changed.getJSONArray("levels")
+        levels.getJSONObject(0).put("name", "全新第一关")
+        val last = levels.getJSONObject(5).getJSONArray("photos").getJSONObject(29)
+        last.put("sha256", "0".repeat(64))
+        val update = Catalog.parse(source, changed.toString())
+        val done = AtomicInteger()
+        assertTrue(runCatching { cache.install(update) { n, _ -> done.updateAndGet { maxOf(it,n) } } }.isFailure)
+        assertTrue(done.get() >= 150)
+        assertEquals(previous, cache.installed().single())
+        web.stuck = true
+        coroutineScope {
+            val job = launch { cache.install(update) { _, _ -> } }
+            withTimeout(10000) { web.waiting.await() }
+            job.cancelAndJoin()
+        }
+        assertEquals(previous, cache.installed().single())
+        assertEquals(listOf(series.key), folder.list()!!.toList())
+        assertTrue(folder.resolve(series.key).renameTo(folder.resolve(series.key + ".backup")))
+        assertTrue(folder.resolve(series.key + ".partial").mkdir())
+        assertEquals(previous, cache.installed().single())
+        assertEquals(listOf(series.key), folder.list()!!.toList())
+    }
+
+    @Test fun firstFailedSeriesLeavesNoSelectableParts() = inCache { folder, web, cache ->
+        val series = cache.inspect(source.input)
+        web.bad = true
+        assertTrue(runCatching { cache.install(series) { _, _ -> } }.isFailure)
+        assertTrue(folder.list()!!.isEmpty())
+        assertTrue(cache.installed().isEmpty())
+    }
+
+    private fun legacy(folder: File, series: RemoteSeries, number: Int) {
+        val level = series.levels[number]
+        val old = folder.resolve(sha256((series.source.index.toString() + "#" + level.id).toByteArray()))
+        assertTrue(old.mkdir())
+        old.resolve("origin").writeText("Allen-GX/dont-look-challenge-spatial")
+        val json = JSONObject(series.json)
+        val value = json.getJSONArray("levels").getJSONObject(number)
+        json.put("levels", org.json.JSONArray().put(value))
+        old.resolve("level.json").writeText(json.toString())
+        level.items.forEach { root.resolve(it.path).copyTo(old.resolve(it.sha)) }
+    }
+
+    @Test fun previouslyDownloadedChaptersGroupOfflineAndSyncWithoutDuplicates() = inCache { folder, web, cache ->
+        val series = cache.inspect("github/Allen-GX/dont-look-challenge-spatial")
+        legacy(folder, series, 4)
+        legacy(folder, series, 0)
+        val prior = cache.installed().single()
+        assertTrue(prior.legacy)
+        assertEquals(listOf("1", "5"), prior.levels.map { it.id })
+        web.bad = true
+        assertTrue(runCatching { cache.install(series) { _, _ -> } }.isFailure)
+        assertEquals(prior, cache.installed().single())
+        web.bad = false
+        web.bytes.set(0)
+        val complete = cache.install(series) { _, _ -> }
+        assertEquals(complete, cache.installed().single())
+        assertFalse(complete.legacy)
+        assertEquals(180, complete.count)
+        val needed = series.levels.filterNot { it.id in listOf("1", "5") }
+            .flatMap { it.items }.sumOf { root.resolve(it.path).length() }
+        assertEquals(needed, web.bytes.get().toLong())
+        assertEquals(listOf(series.key), folder.list()!!.toList())
+        cache.remove(complete.key)
+        assertTrue(folder.list()!!.isEmpty())
+    }
+
+    @Test fun offlineSeriesRemainSeparateEvenWithSameTitles() = inCache { folder, _, cache ->
+        val small = JSONObject(raw)
+        val chapters = small.getJSONArray("levels")
+        small.put("levels", org.json.JSONArray().put(chapters.getJSONObject(0)))
+        val first = Catalog.parse(source, small.toString())
+        val second = Catalog.parse(Source.from("github/different/repo"), small.toString())
+        cache.install(first) { _, _ -> }
+        val other = cache.install(second) { _, _ -> }
+        assertEquals(2, cache.installed().size)
+        cache.remove(first.key)
+        assertEquals(listOf(other), cache.installed())
+        assertTrue(folder.resolve(second.key).isDirectory)
     }
 }

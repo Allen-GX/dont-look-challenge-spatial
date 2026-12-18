@@ -18,8 +18,13 @@ data class Result(
 )
 class Session(val library: Library) {
     internal var table by mutableStateOf<Table?>(null)
-    internal var external by mutableStateOf<LocalLevel?>(null)
-        private set
+    private data class Selection(val series: LocalSeries, val level: LocalLevel)
+    private var selected by mutableStateOf<Selection?>(null)
+    internal val series get() = selected?.series
+    internal val external get() = selected?.level
+    internal var restoring by mutableStateOf(library.lastSeries != null)
+    internal var editingKey by mutableStateOf<String?>(null)
+    internal val editingSelection get() = series != null && series?.key == editingKey
     var level by mutableStateOf(Level.ONE)
     var opening by mutableStateOf(false)
     var endless by mutableStateOf(false)
@@ -36,17 +41,41 @@ class Session(val library: Library) {
     internal var refresh by mutableIntStateOf(0)
 
     val panel get() = external?.panel ?: Frame.AI
-    val canStart get() = external != null || level.available(library.progress())
+    val canStart get() = !restoring && !editingSelection && (external != null || level.available(library.progress()))
     val canPlayEndless get() = external == null && level in library.progress().best
     fun photos() = external?.photos ?: library.photos(level)
 
-    internal fun choose(next: Level, local: LocalLevel? = null) {
-        if (opening || table != null || result != null) return
-        external = local
+    private fun selectable() = !opening && table == null && result == null
+
+    internal fun choose(next: Level) {
+        if (!selectable()) return
+        useSeries(null)
         level = next
+    }
+
+    internal fun useSeries(value: LocalSeries?) {
+        if (!selectable()) return
+        val chapterId = value?.let { library.lastChapter(it.key) }
+        selected = value?.let {
+            Selection(it, it.levels.firstOrNull { level -> level.id == chapterId } ?: it.levels.first())
+        }
+        selected?.let {
+            if (it.level.id != chapterId) library.rememberChapter(it.series.key, it.level.id)
+        }
+        if (value == null && !level.available(library.progress())) level = Level.ONE
+        library.lastSeries = value?.key
         endless = false
         error = ""
         notice = null
+    }
+
+    internal fun chooseChapter(id: String) {
+        if (!selectable() || editingSelection) return
+        val current = series ?: return
+        val chapter = current.levels.firstOrNull { it.id == id } ?: return
+        selected = Selection(current, chapter)
+        library.rememberChapter(current.key, id)
+        error = ""
     }
 
     internal fun settle(score: Score, end: End) {
@@ -88,8 +117,8 @@ fun mainApp(scope: SpatialAppScope) = with(scope) {
         val job = rememberCoroutineScope()
         val platform = remember { PicoServices(context.applicationContext) }
         LaunchedEffect(session.authAttempt) { session.connect(platform) }
-        LaunchedEffect(session.external, session.account, session.refresh) {
-            if (session.external == null) session.sync(platform)
+        LaunchedEffect(session.series?.key, session.restoring, session.account, session.refresh) {
+            if (!session.restoring && session.series == null) session.sync(platform)
         }
         DisposableEffect(session) {
             val sounds = FeedbackSounds(context.applicationContext)

@@ -113,8 +113,8 @@ class DeviceTest {
 
     @Test fun offlinePlayNeverWritesToPpsOrBuiltInProgress() = isolatedSession { s ->
         s.account = Account("local-test", "访客", "")
-        val ext = LocalLevel("abc", "example/demo", "图库", "街拍", Frame.AI, s.photos())
-        s.choose(Level.ONE, ext)
+        val ext = LocalLevel("1", "街拍", Frame.AI, s.photos())
+        s.useSeries(LocalSeries("abc", "example/demo", "图库", listOf(ext)))
         assertTrue(s.canStart)
         assertFalse(s.canPlayEndless)
         s.settle(Score("访客", 20, 80000, 1341, false), End.CLEARED)
@@ -125,6 +125,41 @@ class DeviceTest {
         s.result = null
         s.choose(Level.TWO)
         assertFalse(s.canStart)
+    }
+
+    @Test fun chooseSeriesFirstThenAllItsChaptersFromTheLobby() = isolatedSession { s ->
+        val entries = List(6) { i -> LocalLevel((i+1).toString(), "第 ${i+1} 关", Frame.AI,
+            s.photos().drop(i) + s.photos().take(i)) }
+        val firstCover = s.photos().first()
+        val pack = LocalSeries("pack", "example.com/walk", "城市漫步", entries)
+        s.useSeries(pack)
+        assertEquals(6, s.series?.levels?.size)
+        assertEquals("1", s.external?.id)
+        for (chapter in entries) {
+            s.chooseChapter(chapter.id)
+            assertEquals(chapter.photos.first(), s.photos().first())
+            assertEquals(chapter.panel, s.panel)
+            assertTrue(s.canStart)
+        }
+        s.chooseChapter("nonexistent")
+        assertEquals("6", s.external?.id)
+        s.editingKey = pack.key
+        assertFalse(s.canStart)
+        s.editingKey = null
+        s.choose(Level.ONE)
+        assertNull(s.series)
+        assertNull(s.library.lastSeries)
+        assertEquals(firstCover, s.photos().first())
+        s.useSeries(pack)
+        assertEquals("6", s.external?.id)
+        s.useSeries(pack.copy(levels = entries.reversed()))
+        assertEquals("6", s.external?.id)
+        s.useSeries(pack.copy(levels = entries.take(3)))
+        assertEquals("1", s.external?.id)
+        s.settle(Score("访客", 20, 80000, 17, false), End.CLEARED)
+        s.useSeries(null)
+        assertNotNull(s.series)
+        assertEquals(0, s.library.progress().count)
     }
 
     @Test fun clearUnlocksAndSelectsSecondWithoutRewritingFirst() = isolatedSession { s ->

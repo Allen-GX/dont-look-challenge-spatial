@@ -67,7 +67,7 @@ private fun seconds(ms: Double) = java.lang.String.format(java.util.Locale.ROOT,
 internal fun ExternalRecord(session: Session, result: Result, back: () -> Unit) {
     Column(Modifier.fillMaxSize().background(boardShade).padding(68.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Label(result.externalTitle.orEmpty(), 24, gold, true, modifier = Modifier.weight(1f))
+            Label(listOfNotNull(session.series?.name, result.externalTitle).joinToString("   /   "), 24, gold, true, modifier = Modifier.weight(1f))
             Action("返回大厅", Modifier.height(54.dp), size = 18, mark = "back", onClick = back)
         }
         Spacer(Modifier.weight(1f))
@@ -79,7 +79,7 @@ internal fun ExternalRecord(session: Session, result: Result, back: () -> Unit) 
         Label("本次罚时   ·   ${result.score.passed} / $ROUNDS", 19, quiet)
         Label(seconds(result.score.penalty.toDouble()) + " 秒", 56, gold, true)
         Spacer(Modifier.height(16.dp))
-        Label("第三方关卡不参与排行榜", 19, quiet)
+        Label("第三方系列不参与排行榜", 19, quiet)
         Spacer(Modifier.weight(1f))
     }
 }
@@ -211,11 +211,11 @@ internal fun Credits(session: Session, back: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         Label("40 张 AI 生成人像，每关各 20 张。人物和场景均为虚构。", 19, quiet)
         Spacer(Modifier.height(52.dp))
-        val current = session.external
-        Label(current?.book ?: "在线关卡", 24, bold = true)
+        val current = session.series
+        Label(current?.name ?: "在线系列", 24, bold = true)
         Spacer(Modifier.height(18.dp))
         Label(current?.source ?: "图片由你选择的图库提供，原作者保留各自权利。", 19, quiet)
         Spacer(Modifier.weight(1f))
-        Action("图库开发指南", Modifier.height(56.dp), size = 18, mark = "link", onClick = browserLink(GUIDE))
+        Action("创意工坊开发指南", Modifier.height(56.dp), size = 18, mark = "link", onClick = browserLink(GUIDE))
     }
 }

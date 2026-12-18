@@ -14,6 +14,10 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.*
+import androidx.compose.ui.semantics.*
+import com.pico.spatial.ui.design.menu.Menu
+import com.pico.spatial.ui.design.menu.MenuItem
+import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pico.spatial.ui.design.windows.LocalSnackbarHostState
 import top.allenxiang.xr.dontlook.*
@@ -43,7 +47,14 @@ fun LobbyScreen(session: Session, start: () -> Unit) {
     val result = session.result
     val external = session.external
     val snacks = LocalSnackbarHostState.current
-    LaunchedEffect(external, session.level) { model.loadCover() }
+    LaunchedEffect(external, session.level, session.restoring) {
+        if (!session.restoring) model.loadCover()
+    }
+    LaunchedEffect(state.notification) {
+        val text = state.notification ?: return@LaunchedEffect
+        snacks.show(message = text)
+        model.dismissNotification()
+    }
     LaunchedEffect(result) {
         when (session.cue) {
             End.FAILED -> session.feedback?.defeat()
@@ -87,79 +98,168 @@ fun LobbyScreen(session: Session, start: () -> Unit) {
     }
 }
 
+private const val BUILTIN_TITLE = "日常人像"
+private val controlSurface = Color.Black.copy(.53f)
+
 @Composable
 private fun Home(session: Session, model: LobbyViewModel, state: LobbyUiState, start: () -> Unit) {
     val level = session.level
-    val external = session.external
+    val series = session.series
     val best = remember(session.revision, session.result) { session.library.progress() }
-    val available = external != null || level.available(best)
-    val ready = !session.opening && !session.signingIn
-    Column(Modifier.fillMaxSize().padding(horizontal = 58.dp, vertical = 37.dp)) {
+    val available = series != null || level.available(best)
+    val ready = !session.opening && !session.signingIn && !session.restoring
+    val multipleRows = (series?.levels?.size ?: 0) > 6
+    Column(Modifier.fillMaxSize().padding(horizontal = 54.dp, vertical = 30.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Glyph("eye", gold, 36)
             Spacer(Modifier.width(15.dp))
             Label("DON’T LOOK", 18, gold, true, 4f)
             Spacer(Modifier.weight(1f))
-            Action("用户名：" + session.library.nickname,
-                Modifier.widthIn(max = 342.dp).height(54.dp).background(Color.Black.copy(.56f), RoundedCornerShape(50)),
-                size = 18, mark = "person", avatar = session.account?.avatar, enabled = ready) { model.open(Page.PROFILE) }
+            val glass = Modifier.height(50.dp).background(controlSurface, RoundedCornerShape(50))
+            if (series == null) {
+                Action("排行榜", glass, size = 17, enabled = ready, mark = "board") { model.open(Page.BOARD) }
+                Spacer(Modifier.width(12.dp))
+            }
+            Action("用户名：" + session.library.nickname, glass.widthIn(max = 328.dp),
+                size = 17, mark = "person", avatar = session.account?.avatar, enabled = ready) { model.open(Page.PROFILE) }
         }
         Spacer(Modifier.weight(1f))
-        Label("不要看挑战", 80, paper, true, 1.5f)
+        Label("不要看挑战", if (multipleRows) 62 else 72, paper, true, 1.5f)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(33.dp, 2.dp).background(gold))
             Spacer(Modifier.width(14.dp))
             Label("眼动追踪版", 20, gold, true, 4f)
             if (session.endless) Label("   ·   无限模式", 18, gold, true)
         }
-        Spacer(Modifier.height(17.dp))
+        Spacer(Modifier.height(if (multipleRows) 9.dp else 15.dp))
         Label(if (session.endless) "每张看满 4 秒，规避胸臀，挑战 20 张。"
             else "每张看满 4 秒，规避胸臀，罚时满 10 秒出局。", 19, quiet)
-        Spacer(Modifier.height(33.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Label("选择关卡", 19, paper, true)
-            if (external == null) {
-                Level.entries.forEach { choice ->
-                    val mark = when {
-                        choice in best.best -> "done"
-                        !choice.available(best) -> "lock"
-                        else -> ""
+        Spacer(Modifier.height(if (multipleRows) 16.dp else 25.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Label("关卡系列", 19, paper, true, modifier = Modifier.width(105.dp))
+            SeriesPicker(model, state, session, ready)
+        }
+        Spacer(Modifier.height(13.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Label("选择关卡", 19, paper, true, modifier = Modifier.width(105.dp))
+            if (series == null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Level.entries.forEach { choice ->
+                        val mark = when {
+                            choice in best.best -> "done"
+                            !choice.available(best) -> "lock"
+                            else -> ""
+                        }
+                        Action(choice.label + "  " + choice.title, Modifier.size(187.dp, 52.dp),
+                            level == choice, 17, ready, mark, compact = true) { model.choose(choice) }
                     }
-                    Action(choice.label + "  " + choice.title, Modifier.width(176.dp).height(53.dp),
-                        level == choice, 17, ready, mark, compact = true) { model.choose(choice) }
                 }
             } else {
-                Action(external.name, Modifier.widthIn(max = 348.dp).height(53.dp), true, 18, ready, "down") {
-                    model.open(Page.WORKSHOP)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    series.levels.chunked(6).forEachIndexed { line, levels ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            levels.forEachIndexed { column, item ->
+                                val number = (line * 6 + column + 1).toString().padStart(2, '0')
+                                val selected = item.id == session.external?.id
+                                Action(number, Modifier.size(56.dp, 50.dp).semantics {
+                                    contentDescription = "第 $number 关，${item.name}"
+                                    this.selected = selected
+                                }, selected, 19, ready && !session.editingSelection, compact = true) {
+                                    model.chooseChapter(item.id)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(22.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Spacer(Modifier.height(if (multipleRows) 17.dp else 24.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             Action(when {
+                session.restoring -> "正在载入…"
                 session.signingIn -> "正在登录…"
                 session.opening -> "准备中…"
+                session.editingSelection -> "正在同步…"
                 !available -> "通关 01 后解锁"
                 else -> "开始挑战"
-            }, Modifier.size(236.dp, 70.dp), true, 23, ready && available, if (available) "play" else "lock", onClick = start)
-            if (external == null) {
-                Action("排行榜", Modifier.size(190.dp, 70.dp), enabled = ready, mark = "board") { model.open(Page.BOARD) }
+            }, Modifier.size(224.dp, 66.dp), true, 23, ready && available && !session.editingSelection,
+                if (available) "play" else "lock", onClick = start)
+            val current = session.external
+            if (current != null) {
+                Column(Modifier.width(275.dp)) {
+                    Label(current.name, 19, paper, true)
+                    Spacer(Modifier.height(3.dp))
+                    Label("第三方系列不参与排行榜", 16, quiet)
+                }
             } else {
-                Action("内置关卡", Modifier.size(190.dp, 70.dp), enabled = ready, mark = "back") { model.choose(level) }
+                Label("每关 20 张   ·   已通关 ${best.count} / ${Level.entries.size}", 17, quiet)
             }
         }
-        if (session.error.isNotEmpty()) Label(session.error, 17, alarm, modifier = Modifier.padding(top = 10.dp))
+        if (session.error.isNotEmpty()) Label(session.error, 17, alarm, modifier = Modifier.padding(top = 5.dp))
         Spacer(Modifier.weight(1f))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            val online = if (state.busy && state.total > 0) "下载 ${state.completed}/${state.total}" else "在线关卡"
-            Action(online, Modifier.height(50.dp), size = 17, mark = "down", enabled = ready) { model.open(Page.WORKSHOP) }
-            Action("开发指南", Modifier.height(50.dp), size = 17, mark = "link", onClick = browserLink(GUIDE))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val online = when {
+                state.busy && state.total > 0 -> "${state.status}  ${state.completed}/${state.total}"
+                state.busy -> state.status
+                else -> "在线关卡管理"
+            }
+            Action(online, Modifier.height(50.dp), size = 17, mark = "download", enabled = !session.opening) {
+                model.open(Page.WORKSHOP)
+            }
+            Action("创意工坊开发指南", Modifier.height(50.dp), size = 17, mark = "link", onClick = browserLink(GUIDE))
             Action("隐私政策", Modifier.height(50.dp), size = 17, onClick = browserLink(PRIVACY))
-            Spacer(Modifier.weight(1f))
-            Label(if (external == null) "AI 人像   ·   20 张   /   已通关 ${best.count} 关" else "第三方关卡不参与排行榜",
-                17, paper, true)
         }
     }
+}
+
+@Composable
+private fun SeriesPicker(model: LobbyViewModel, state: LobbyUiState, session: Session, enabled: Boolean) {
+    val active = session.series
+    val expanded = state.page == Page.SERIES
+    val shape = RoundedCornerShape(18.dp)
+    Box {
+        Row(Modifier.size(384.dp, 60.dp).clip(shape).background(gold.copy(.115f))
+            .border(1.5.dp, gold.copy(if (expanded) 1f else .65f), shape)
+            .spatialHoverEffect()
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = "切换关卡系列") {
+                model.open(if (expanded) Page.HOME else Page.SERIES)
+            }.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Glyph("series", gold, 25)
+            Spacer(Modifier.width(12.dp))
+            Label(active?.name ?: BUILTIN_TITLE, 21, paper, true, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
+            Label(if (active == null) "内置 · 2 关" else "${active.levels.size} 关", 16, gold)
+            Spacer(Modifier.width(16.dp))
+            Glyph(if (expanded) "up" else "down", gold, 24)
+        }
+        if (expanded) {
+            Menu(onDismissRequest = { model.open(Page.HOME) },
+                modifier = Modifier.width(384.dp).heightIn(max = 310.dp).background(creditsShade, shape)) {
+                SeriesEntry(BUILTIN_TITLE, "内置  ·  2 关  ·  40 张", active == null) { model.useSeries(null) }
+                state.local.forEach { item ->
+                    val locked = session.editingKey == item.key
+                    val origin = when {
+                        item.legacy -> "旧版缓存"
+                        state.local.count { it.name == item.name } > 1 -> item.source
+                        item.source.startsWith("github.com/") -> "GitHub"
+                        else -> item.source.substringBefore('/')
+                    }
+                    val info = if (locked) "正在同步…" else "$origin  ·  ${item.summary}"
+                    SeriesEntry(item.name, info, item.key == active?.key, locked) { model.useSeries(item) }
+                }
+                MenuItem(title = { Label("在线关卡管理", 18, gold, true) },
+                    leadingIcon = { Glyph("download", gold, 22) }, onClick = { model.open(Page.WORKSHOP) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeriesEntry(name: String, info: String, chosen: Boolean, disabled: Boolean = false, use: () -> Unit) {
+    MenuItem(title = { Label(name, 19, if (chosen) gold else paper, true) },
+        subtitle = { Label(info, 15, quiet) },
+        trailingIcon = { if (chosen) Glyph("done", gold, 22) },
+        onClick = if (disabled) null else use)
 }
 
 @Composable

@@ -10,6 +10,15 @@ import androidx.core.content.edit
 class Library(private val context: Context) : GalleryRepository {
     private val prefs = context.getSharedPreferences("challenge", Context.MODE_PRIVATE)
     internal val workshop by lazy { Workshop(context.noBackupFilesDir.resolve("workshop-v1")) }
+    internal var lastSeries: String?
+        get() = prefs.getString("selected_series", null)
+        set(value) { prefs.edit { putString("selected_series", value) } }
+
+    internal fun lastChapter(key: String) = prefs.getString("series_chapter_$key", null)
+    internal fun rememberChapter(key: String, id: String?) {
+        prefs.edit { putString("series_chapter_$key", id) }
+    }
+
     var gazeNoticeAccepted: Boolean
         get() = prefs.getBoolean("gaze_notice_v2", false)
         set(value) { prefs.edit { putBoolean("gaze_notice_v2", value) } }

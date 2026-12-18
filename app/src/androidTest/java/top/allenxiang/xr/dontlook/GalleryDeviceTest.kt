@@ -3,7 +3,12 @@ package top.allenxiang.xr.dontlook
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import android.content.Context
+import android.content.ContextWrapper
+import top.allenxiang.xr.dontlook.ui.lobby.LobbyViewModel
+import top.allenxiang.xr.dontlook.ui.lobby.Page
 import okhttp3.HttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
@@ -38,45 +43,99 @@ class GalleryDeviceTest {
                     if (url.encodedPath == "/album.json") catalog else files.getValue(url.encodedPath.removePrefix("/"))
             }
             val cache = Workshop(root, test)
-            val remote = cache.inspect("https://example.org/album.json").single()
+            val remote = cache.inspect("https://example.org/album.json")
             val installed = cache.install(remote) { _, _ -> }
-            assertEquals(20, installed.photos.size)
+            assertEquals(20, installed.levels.single().photos.size)
             val cold = Workshop(root)
             assertEquals(installed, cold.installed().single())
-            assertEquals(1080, library.image(installed.photos.first()).width)
-            assertTrue(runCatching { checkPicture(installed.photos[0].localFile!!,
-                remote.items[0].copy(ratio = "16:9")) }.isFailure)
+            assertEquals(1080, library.image(installed.levels.single().photos.first()).width)
+            assertTrue(runCatching { checkPicture(installed.levels.single().photos[0].localFile!!,
+                remote.levels.single().items[0].copy(ratio = "16:9")) }.isFailure)
             cold.remove(installed.key)
             assertTrue(cold.installed().isEmpty())
         } finally { root.deleteRecursively() }
         Unit
     }
 
-    // Explicit test option only. By default no network call is made.
+    // Only an explicitly supplied public address enables this integration test.
     @Test fun readPublicCatalogWhenRequested() {
         val address = InstrumentationRegistry.getArguments().getString("verifyGallery") ?: return
-        val root = context.cacheDir.resolve("public-" + UUID.randomUUID())
+        val key = "series-" + UUID.randomUUID()
+        val root = context.cacheDir.resolve(key)
+        val sandbox = object : ContextWrapper(context) {
+            override fun getSharedPreferences(name: String, mode: Int) = baseContext.getSharedPreferences(key, mode)
+            override fun getNoBackupFilesDir() = root
+        }
         try {
             runBlocking {
-                val store = Workshop(root)
-                val levels = store.inspect(address)
-                assertEquals(6, levels.size)
-                val library = Library(context)
-                for (entry in levels) {
-                    val local = store.install(entry) { _, _ -> }
-                    assertEquals(30, local.photos.size)
-                    for (photo in local.photos) {
-                        val image = library.image(photo)
+                val session = Session(Library(sandbox))
+                val model = withContext(Dispatchers.Main) { LobbyViewModel(session) }
+                suspend fun idle(m: LobbyViewModel) = withTimeout(300000) { m.state.first { !it.busy } }
+                withContext(Dispatchers.Main) {
+                    model.open(Page.WORKSHOP)
+                    model.address(address)
+                    model.inspect()
+                }
+                val preview = requireNotNull(idle(model).remote)
+                assertEquals(6, preview.levels.size)
+                assertEquals(180, preview.count)
+                withContext(Dispatchers.Main) { model.download() }
+                withTimeout(60000) { model.state.first { it.completed >= 3 || !it.busy } }
+                withContext(Dispatchers.Main) { model.cancel() }
+                assertTrue(idle(model).local.isEmpty())
+                withContext(Dispatchers.Main) {
+                    model.download()
+                    model.open(Page.HOME)
+                }
+                val finished = idle(model)
+                assertFalse(finished.message, finished.failed)
+                val full = finished.local.single()
+                assertEquals(180, full.count)
+                assertNull(session.external)
+                withContext(Dispatchers.Main) {
+                    model.open(Page.SERIES)
+                    model.useSeries(full)
+                    assertEquals(Page.HOME, model.state.value.page)
+                }
+                for (chapter in full.levels) {
+                    withContext(Dispatchers.Main) { model.chooseChapter(chapter.id) }
+                    assertEquals(chapter, session.external)
+                    assertEquals(30, session.photos().size)
+                    assertEquals(20, photoDeck(session.photos()).distinctBy { it.asset }.size)
+                    for (photo in session.photos()) {
+                        val image = session.library.image(photo)
                         assertEquals(photo.frame.width / photo.frame.height, image.width.toFloat() / image.height, .005f)
                     }
-                    Log.i("WorkshopQA", "Verified level " + entry.id + " with " + local.photos.size + " pictures")
+                    Log.i("WorkshopQA", "Verified chapter " + chapter.id + " with 30 images")
                 }
-                val offline = Workshop(root).installed()
-                assertEquals(180, offline.sumOf { it.photos.size })
-                assertTrue(offline.all { photoDeck(it.photos).distinctBy { p -> p.asset }.size == 20 })
-                offline.forEach { store.remove(it.key) }
-                assertTrue(store.installed().isEmpty())
+                val resumed = Session(Library(sandbox))
+                val restored = withContext(Dispatchers.Main) { LobbyViewModel(resumed) }
+                withTimeout(12000) { restored.state.first { it.local.isNotEmpty() && it.cover != null } }
+                assertEquals(full, resumed.series)
+                assertEquals("6", resumed.external?.id)
+                assertEquals(Frame.WIDE, resumed.panel)
+                withContext(Dispatchers.Main) {
+                    restored.open(Page.BOARD)
+                    assertEquals(Page.HOME, restored.state.value.page)
+                    resumed.settle(Score("测试", 20, 80000, 932, false), End.CLEARED)
+                    assertEquals(full.levels.last().name, resumed.result?.externalTitle)
+                    restored.open(Page.HOME)
+                    assertEquals(0, resumed.library.progress().count)
+                    assertEquals(0, resumed.refresh)
+                    restored.update(full)
+                }
+                assertFalse(idle(restored).failed)
+                assertEquals("6", resumed.external?.id)
+                withContext(Dispatchers.Main) { restored.remove(full) }
+                assertTrue(idle(restored).local.isEmpty())
+                assertNull(resumed.series)
+                assertNull(resumed.library.lastSeries)
+                assertEquals(Frame.AI, resumed.panel)
+                Log.i("WorkshopQA", "Series import, cancellation, offline restore, update and removal passed")
             }
-        } finally { root.deleteRecursively() }
+        } finally {
+            context.deleteSharedPreferences(key)
+            root.deleteRecursively()
+        }
     }
 }
