@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>图库标注 · 不要看挑战</title>
+<style>
+* { box-sizing: border-box }
+:root { color-scheme: dark; --bg: #151417; --panel: #201f23; --line: #38363d; --quiet: #b8b5be; --gold: #ffd58c }
+body { margin:0; color:#faf9f6; background:var(--bg); font:15px/1.5 system-ui,"Microsoft YaHei",sans-serif }
+button, input { font:inherit; color:inherit; border:1px solid var(--line); border-radius:11px; background:#2b292f; padding:10px 15px }
+button { font-weight:600; cursor:pointer; transition:background .15s }
+button:hover:not(:disabled) { background:#45424d }
+button:disabled { opacity:.43; cursor:default }
+button:focus-visible, input:focus-visible { outline:2px solid var(--gold); outline-offset:2px }
+.primary, .primary:hover:not(:disabled) { background:var(--gold); color:#332211; border-color:var(--gold) }
+.primary:hover:not(:disabled) { filter:brightness(1.09) }
+[hidden] { display:none !important }
+h1,h2,p { margin:0 }
+h1 { font-size:21px; letter-spacing:.06em }
+h2 { font-size:17px }
+.muted, label, small { color:var(--quiet); font-size:13px }
+header, .group, .line, .toolbar, .steps { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+header, .line { justify-content:space-between }
+header { border-bottom:1px solid var(--line); padding:16px clamp(16px,3vw,48px); gap:16px }
+header svg { color:var(--gold); margin-right:4px }
+header small { padding-left:8px; border-left:1px solid #555159 }
+#notice { min-height:34px; padding:7px 16px; text-align:center; font-size:14px; color:var(--gold); background:#211e19 }
+#notice.bad { background:#391f23; color:#ffbcc5 }
+#intro { max-width:820px; margin:clamp(40px,11vh,146px) auto 32px; padding:0 24px }
+#intro h2 { font-size:clamp(30px,4.5vw,56px); line-height:1.22; letter-spacing:.03em; margin:17px 0 }
+#intro b { color:var(--gold); font-size:13px; letter-spacing:.22em }
+#intro p { color:#cac7ce; line-height:1.8 }
+#intro .primary { margin:28px 0 42px; font-size:17px; padding:13px 29px }
+.steps { gap:18px; align-items:stretch }
+.steps div { flex:1 1 165px; border-top:1px solid var(--line); padding-top:18px }
+.steps p { font-size:14px; margin-top:6px }
+main { max-width:1780px; margin:auto; align-items:start; padding:18px clamp(14px,2.2vw,40px) 24px; display:grid; gap:20px; grid-template-columns:minmax(0,1fr) clamp(300px,25vw,390px) }
+section,aside { min-width:0 }
+aside { display:flex; flex-direction:column; gap:16px }
+.card { background:var(--panel); border:1px solid var(--line); border-radius:18px; padding:18px }
+#studio { display:flex; flex-direction:column; padding:0; overflow:hidden }
+#studio>.line, .toolbar { padding:14px 16px }
+#studio .line { border-bottom:1px solid var(--line) }
+#filename { font-family:ui-monospace,monospace; max-width:clamp(145px,32vw,520px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#prev, #next, #cover, #undo { padding:7px 13px; font-size:14px }
+#canvas { display:grid; place-items:center; padding:12px; min-height:350px; height:calc(100dvh - 311px); flex:none; background-color:#0e0d10; background-image:radial-gradient(#29272e 0.7px,transparent 0.7px); background-size:15px 15px }
+#frame { position:relative; touch-action:none; cursor:crosshair; box-shadow:0 5px 32px #0006; user-select:none; -webkit-user-select:none }
+#photo, #marks { width:100%; height:100%; position:absolute; display:block; pointer-events:none }
+.mark { position:absolute; border:2px solid #ffd484; background:#ffb21e30; border-radius:6px; box-shadow:0 0 0 1px #0006 }
+.mark span { display:block; position:absolute; left:-2px; top:-2px; font:bold 12px/19px system-ui; width:19px; text-align:center; color:#281d10; background:var(--gold); border-radius:5px }
+.mark.active { border-color:white; background:#ffffff34; border-style:dashed }
+.toolbar { border-top:1px solid var(--line); justify-content:space-between }
+kbd,code { font:13px ui-monospace,monospace; color:var(--gold) }
+kbd { background:#353238; padding:2px 5px; border-radius:4px }
+label { display:grid; gap:6px; min-width:0; margin-top:12px }
+label input { width:100%; background:#17161a; font-weight:500; font-size:15px; color:white; padding:8px 10px }
+.fields { display:grid; grid-template-columns:2fr 1fr; gap:10px }
+#progress { color:var(--gold); font-weight:600; font-variant-numeric:tabular-nums }
+#grid { margin:14px 0 12px; display:grid; grid-template-columns:repeat(auto-fill,minmax(36px,1fr)); gap:6px; max-height:224px; overflow:auto; padding:3px }
+#grid button { font:14px/1.1 ui-monospace,monospace; padding:9px 0; border-radius:8px; position:relative }
+#grid .done { background:#29443a; color:#b2e8ce }
+#grid button[aria-current=true] { outline:2px solid var(--gold) }
+#grid .cover::after { content:""; width:6px; height:6px; border-radius:50%; position:absolute; right:3px; top:3px; background:var(--gold) }
+#regions { margin-top:10px; display:grid; gap:4px; max-height:180px; overflow:auto }
+#regions button { padding:4px 9px; line-height:1.2 }
+#regions .line { border-bottom:1px solid var(--line); padding:4px 0; gap:4px }
+#regions .line:hover { background:#2d2b30 }
+#regions .muted { padding:6px 0 }
+@media(max-width:950px) {
+  main { grid-template-columns:1fr }
+  #canvas { height:58dvh; flex:none; min-height:280px }
+  .toolbar, #studio>.line { gap:10px; padding:10px }
+  header small { display:none }
+  header { padding:12px 14px }
+  header .group { gap:6px }
+  header button { padding:8px 10px; font-size:14px }
+  #intro { margin-top:36px }
+  #filename { max-width:47vw }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="group">
+    <svg viewBox="0 0 36 26" width="34" height="26" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true">
+      <path d="M2 13 Q18 -9 34 13 Q18 35 2 13Z"/><circle cx="18" cy="13" r="5"/>
+    </svg>
+    <h1>图库标注</h1><small>不要看挑战</small>
+  </div>
+  <div class="group">
+    <button id="open">选择图片</button>
+    <button id="resume" disabled>恢复草稿</button>
+    <button id="save" disabled>保存草稿</button>
+    <button id="csv" disabled>导出 CSV</button>
+    <button id="publish" class="primary" disabled>导出清单</button>
+  </div>
+</header>
+<input type="file" id="files" accept=".png,.jpeg,.jpg" multiple hidden>
+<input type="file" id="draft" accept=".json" hidden>
+<p role="status" id="notice">离线使用 · 照片只在当前浏览器中读取</p>
+<section id="intro">
+  <b>DON’T LOOK　/　01</b>
+  <h2>框出要避开的区域</h2>
+  <p>选好图片，逐张画框，导出可直接放进仓库的关卡清单。</p>
+  <button id="start" class="primary">选择本地图片　＋</button>
+  <div class="steps">
+    <div><b>01　选图</b><p>准备 20 到 60 张 JPG 或 PNG，放在 <code>images</code> 目录下。建议统一比例。</p></div>
+    <div><b>02　标注</b><p>拖动画出 1 到 8 个区域。方向键切图，随时可将当前图片设为封面。</p></div>
+    <div><b>03　发布</b><p>把 <code>dontlook.json</code> 和 <code>images</code> 目录一起放在公开仓库根目录。</p></div>
+  </div>
+</section>
+<main id="editor" hidden>
+  <section id="studio" class="card">
+    <div class="line">
+      <div class="group"><strong id="filename"></strong><small id="size"></small></div>
+      <button id="cover">设为封面</button>
+    </div>
+    <div id="canvas">
+      <div id="frame"><img id="photo" alt="当前标注图" draggable="false"><div id="marks"></div></div>
+    </div>
+    <div class="toolbar">
+      <div class="group"><button id="prev">← 上一张</button><button id="next">下一张 →</button></div>
+      <small>拖动画框　<kbd>Esc</kbd> 取消　<kbd>Ctrl Z</kbd> 撤销</small>
+      <button id="undo">撤销</button>
+    </div>
+  </section>
+  <aside>
+    <div class="card">
+      <h2>关卡信息</h2>
+      <label>图库名称<input id="album" maxlength="24" value="我的图库"></label>
+      <div class="fields">
+        <label>关卡名称<input id="title" maxlength="24" value="街头散步"></label>
+        <label>关卡 ID<input id="slug" maxlength="40" value="walk" autocomplete="off" spellcheck="false"></label>
+      </div>
+    </div>
+    <div class="card">
+      <div class="line"><h2>标注进度</h2><span id="progress"></span></div>
+      <div id="grid"></div>
+      <p class="muted">绿底为已标注，金点为封面。点击编号切图。</p>
+    </div>
+    <div class="card">
+      <div class="line"><h2>当前区域</h2><small id="total"></small></div>
+      <div id="regions"></div>
+    </div>
+  </aside>
+</main>
+<script>
+"use strict"
+const $ = id => document.getElementById(id)
+const fields = ["album","title","slug"]
+let photos = [], index = 0, cover = 0, draftRect = null, busy = false, dirty = false
+const current = () => photos[index]
+const notify = (text,bad=false) => {
+  $("notice").textContent = text
+  $("notice").className = bad ? "bad" : ""
+}
+function verify(condition, message) { if (!condition) throw new Error(message) }
+function validZone(z) {
+  if (!Array.isArray(z) || z.length !== 4 || !z.every(Number.isFinite)) return false
+  const [x,y,w,h] = z
+  return w>0 && h>0 && w<=1 && h<=1 && x>=w/2-.0001 && y>=h/2-.0001 &&
+         x<=1-w/2+.0001 && y<=1-h/2+.0001
+}
+function metadata() {
+  const [name, title, id] = fields.map(k => $(k).value.trim())
+  for (const label of [name,title]) {
+    verify(label && label.length<=24 && !/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(label),
+           "请输入可读的图库和关卡名称，最多 24 字")
+  }
+  verify(/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(id),"关卡 ID 以英文字母或数字开头，可用短横线和下划线")
+  return {name,title,id}
+}
+// Check unrotated dimensions before allocating a decoded image.
+function pixelSize(data, png) {
+  const view = new DataView(data)
+  if (png) return [view.getUint32(16),view.getUint32(20)]
+  let pos = 2
+  while (pos+8<data.byteLength && view.getUint8(pos)===255) {
+    while (pos<data.byteLength && view.getUint8(pos)===255) pos++
+    const marker = view.getUint8(pos++)
+    const size = view.getUint16(pos)
+    if (size<2 || pos+size>data.byteLength) break
+    if ([192,193,194].includes(marker)) return [view.getUint16(pos+5),view.getUint16(pos+3)]
+    pos += size
+  }
+  throw new Error("请用标准 JPG 或 PNG 文件")
+}
+async function readPhoto(file) {
+  const fail = text => file.name + "　" + text
+  verify(/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,98}\.(jpe?g|png)$/i.test(file.name) && file.name.length<=100,
+    fail("文件名请使用英文字母、数字、短横线或下划线"))
+  verify(file.size>0 && file.size<=5*1024**2, fail("单图需小于或等于 5 MiB"))
+  const data = await file.arrayBuffer()
+  const bytes = new Uint8Array(data)
+  const png = /\.png$/i.test(file.name)
+  verify(png ? [137,80,78,71,13,10,26,10].every((b,i)=>bytes[i]===b) : bytes[0]===255 && bytes[1]===216,
+         fail("文件格式和扩展名不符"))
+  if (png) {
+    const view = new DataView(data)
+    for (let pos=8; pos+12<=bytes.length; pos += 12+view.getUint32(pos)) {
+      const chunk = view.getUint32(pos+4)
+      verify(chunk!==0x6163544c, fail("请使用静态 PNG"))
+      if (chunk===0x49444154) break
+    }
+  }
+  const [w,h] = pixelSize(data, png)
+  verify(Math.min(w,h)>=360 && Math.max(w,h)<=4608 && w*h<=12000000,fail("图片尺寸不符合要求"))
+  const sha = new Uint8Array(await crypto.subtle.digest("SHA-256",data))
+  const sha256 = Array.from(sha,n=>n.toString(16).padStart(2,"0")).join("")
+  const url = URL.createObjectURL(file)
+  try {
+    const img = new Image()
+    img.src = url
+    await img.decode()
+    verify(w===img.naturalWidth && h===img.naturalHeight,fail("请将图片转正后再导入"))
+    const ratio = ["3:4","9:16","16:9"].find(r=>{
+      const [a,b] = r.split(":").map(Number)
+      return Math.abs(w/h/(a/b)-1)<.006
+    })
+    verify(ratio,fail("支持 3:4、9:16 和 16:9"))
+    return {path:"images/"+file.name, sha256, ratio, zones:[], url, w, h, history:[]}
+  } catch (error) {
+    URL.revokeObjectURL(url)
+    throw error
+  }
+}
+async function openPhotos(files) {
+  const picked = [...files].sort((a,b)=>a.name.localeCompare(b.name,"en",{numeric:true}))
+  if (busy || !picked.length || dirty && !confirm("还有未保存的标注。确定换一批图片？")) return
+  const incoming = []
+  busy = true
+  $("editor").inert = true
+  $("start").disabled = true
+  updateButtons()
+  try {
+    verify(crypto.subtle,"请在新版 Chrome 或 Edge 中打开本地文件")
+    verify(picked.length>=20 && picked.length<=60,"请一次选中同一关的 20 至 60 张图片")
+    verify(picked.reduce((total,f)=>total+f.size,0)<=120*1024**2,"每关合计最多 120 MiB")
+    verify(new Set(picked.map(f=>f.name.toLowerCase())).size===picked.length,"请勿使用同名文件")
+    for (const file of picked) {
+      notify("正在校验图片　"+(incoming.length+1)+" / "+picked.length)
+      const item = await readPhoto(file)
+      incoming.push(item)
+      verify(!incoming.slice(0,-1).some(p=>p.sha256===item.sha256),file.name+" 与其他图片重复")
+      verify((incoming[0].ratio==="3:4")===(item.ratio==="3:4"),"3:4 图片请单独制作一关")
+    }
+    photos.forEach(p=>URL.revokeObjectURL(p.url))
+    photos = incoming
+    cover = index = 0
+    dirty = false
+    $("intro").hidden = true
+    $("editor").hidden = false
+    $("grid").replaceChildren()
+    photos.forEach((photo,i)=>{
+      const b = document.createElement("button")
+      b.textContent = String(i+1).padStart(2,"0")
+      b.title = photo.path.slice(7)
+      b.onclick = ()=>go(i)
+      $("grid").append(b)
+    })
+    go(0)
+    notify("在图片上拖动画框，或恢复这组图片的本地草稿")
+  } catch(error) {
+    incoming.forEach(p=>URL.revokeObjectURL(p.url))
+    notify(error.message,true)
+  } finally {
+    busy = false
+    $("editor").inert = false
+    $("start").disabled = false
+    updateButtons()
+  }
+}
+function fit() {
+  if (!current()) return
+  const {w,h} = current()
+  const scale = Math.min(($("canvas").clientWidth-24)/w,($("canvas").clientHeight-24)/h)
+  $("frame").style.width = w*scale+"px"
+  $("frame").style.height = h*scale+"px"
+}
+new ResizeObserver(fit).observe($("canvas"))
+function go(n) {
+  if (!photos[n]) return
+  draftRect = null
+  index = n
+  const p = current()
+  $("photo").src = p.url
+  $("filename").textContent = p.path.slice(7)
+  $("size").textContent = p.w+" × "+p.h+"　"+p.ratio
+  fit()
+  render()
+  const cell = $("grid").children[index]
+  const top = cell.offsetTop-$("grid").offsetTop
+  if (top<$("grid").scrollTop || top+cell.offsetHeight>$("grid").scrollTop+$("grid").clientHeight)
+    $("grid").scrollTop = Math.max(0,top-48)
+}
+function addBox([x,y,w,h], i) {
+  const node = document.createElement("div")
+  node.className = i==null ? "mark active" : "mark"
+  Object.assign(node.style,{left:(x-w/2)*100+"%",top:(y-h/2)*100+"%",width:w*100+"%",height:h*100+"%"})
+  if (i!=null) {
+    const label = document.createElement("span")
+    label.textContent = i+1
+    node.append(label)
+  }
+  $("marks").append(node)
+}
+function draw() {
+  $("marks").replaceChildren()
+  current().zones.forEach(addBox)
+  if (draftRect?.zone) addBox(draftRect.zone)
+}
+function updateButtons() {
+  $("open").disabled = busy
+  $("resume").disabled = $("save").disabled = busy || !photos.length
+  $("csv").disabled = $("publish").disabled = busy || !photos.length || photos.some(p=>!p.zones.length)
+}
+function render() {
+  const p = current()
+  draw()
+  $("prev").disabled = index===0
+  $("next").disabled = index===photos.length-1
+  $("cover").disabled = index===cover
+  $("cover").textContent = cover===index ? "已设为封面" : "设为封面"
+  $("undo").disabled = !p.history.length
+  $("progress").textContent = photos.filter(p=>p.zones.length).length+" / "+photos.length
+  $("total").textContent = p.zones.length+" / 8"
+  Array.from($("grid").children).forEach((button,i)=>{
+    button.setAttribute("aria-current",String(i===index))
+    button.classList.toggle("done",photos[i].zones.length>0)
+    button.classList.toggle("cover",cover===i)
+  })
+  $("regions").replaceChildren()
+  if (!p.zones.length) {
+    const guide = document.createElement("p")
+    guide.className = "muted"
+    guide.textContent = "每张图至少需要一个区域。"
+    $("regions").append(guide)
+  }
+  p.zones.forEach(([x,y,w,h],i)=>{
+    const row = document.createElement("div")
+    row.className = "line"
+    const label = document.createElement("small")
+    label.textContent = (i+1)+"　"+Math.round(w*p.w)+" × "+Math.round(h*p.h)+" px"
+    label.title = [x,y,w,h].join(", ")
+    const remove = document.createElement("button")
+    remove.textContent = "删除"
+    remove.setAttribute("aria-label","删除区域 "+(i+1))
+    remove.onclick = ()=>edit(p.zones.filter((_,j)=>i!==j))
+    row.append(label,remove)
+    $("regions").append(row)
+  })
+  updateButtons()
+}
+function edited() {
+  dirty = true
+  notify(photos.every(p=>p.zones.length) ? "全部标注完成，可以导出清单" : "标注仅保存在本页，关闭前请保存草稿或导出清单")
+}
+function edit(zones) {
+  const p = current()
+  p.history.push(p.zones)
+  if (p.history.length>64) p.history.shift()
+  p.zones = zones
+  edited()
+  render()
+}
+function undo() {
+  if (!current().history.length) return
+  current().zones = current().history.pop()
+  edited()
+  render()
+}
+function point(e) {
+  const box = $("frame").getBoundingClientRect()
+  const clamp = v=>Math.min(1,Math.max(0,v))
+  return [clamp((e.clientX-box.left)/box.width),clamp((e.clientY-box.top)/box.height)]
+}
+function move(e) {
+  if (draftRect?.id!==e.pointerId) return
+  const [a,b] = draftRect.start
+  const [x,y] = point(e)
+  draftRect.zone = [(x+a)/2,(y+b)/2,Math.abs(x-a),Math.abs(y-b)].map(n=>+n.toFixed(6))
+  draw()
+}
+$("frame").onpointerdown = e=>{
+  if (!current() || busy || draftRect || e.button!==0 || !e.isPrimary) return
+  if (current().zones.length>=8) return notify("已达到单张图片 8 个区域的上限",true)
+  e.preventDefault()
+  $("frame").setPointerCapture(e.pointerId)
+  draftRect = {id:e.pointerId,start:point(e)}
+}
+$("frame").onpointermove = move
+$("frame").onpointerup = e=>{
+  if (draftRect?.id!==e.pointerId) return
+  move(e)
+  const zone = draftRect.zone
+  draftRect = null
+  if (!validZone(zone) || zone[2]*$("frame").clientWidth<3 || zone[3]*$("frame").clientHeight<3) {
+    draw()
+    return notify("请按住并拖出完整区域",true)
+  }
+  edit([...current().zones,zone])
+}
+$("frame").onlostpointercapture = e=>{
+  if (draftRect?.id===e.pointerId) { draftRect=null; draw() }
+}
+$("prev").onclick = ()=>go(index-1)
+$("next").onclick = ()=>go(index+1)
+$("cover").onclick = ()=>{ cover=index; edited(); render() }
+$("undo").onclick = undo
+fields.forEach(k=>$(k).oninput=edited)
+window.addEventListener("keydown",e=>{
+  if (busy || !photos.length || e.target.tagName==="INPUT") return
+  if (e.key==="Escape") { draftRect=null; draw(); return }
+  if (draftRect) return
+  if (e.key==="ArrowRight") go(index+1)
+  else if (e.key==="ArrowLeft") go(index-1)
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==="z") undo()
+  else return
+  e.preventDefault()
+})
+window.addEventListener("beforeunload",e=>{
+  if (dirty) { e.preventDefault(); e.returnValue="" }
+})
+function download(name,body,mime) {
+  const url = URL.createObjectURL(new Blob([body],{type:mime}))
+  const link = document.createElement("a")
+  link.href = url
+  link.download = name
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(url),30000)
+}
+function ordered() {
+  return [photos[cover],...photos.filter((_,i)=>i!==cover)].map(({path,sha256,ratio,zones})=>({path,sha256,ratio,zones}))
+}
+function write(kind) {
+  if (busy || !photos.length) return
+  try {
+    const {name,title,id} = metadata()
+    const items = ordered()
+    if (kind==="save") {
+      const data = {format:"dontlook-draft-1",name,title,id,photos:items}
+      download(id+".draft.json",JSON.stringify(data)+"\n","application/json")
+      notify("草稿已导出。下次先选同一组图片，再点击「恢复草稿」。")
+    } else {
+      verify(items.every(item=>item.zones.length && item.zones.every(validZone)),"还有图片没有标注")
+      if (kind==="publish") {
+        const data = {version:1,name,levels:[{id,name:title,photos:items}]}
+        download("dontlook.json",JSON.stringify(data)+"\n","application/json")
+        notify("已导出 dontlook.json。请将清单与 images 目录一起发布。")
+      } else {
+        const csv = items.map(item=>[id,item.path,item.ratio,...item.zones.flat()].join(",")).join("\n")+"\n"
+        download(id+".csv",csv,"text/csv;charset=utf-8")
+        notify("已导出 "+id+".csv，多关可拼接后用 build_gallery.py 生成清单。")
+      }
+    }
+    dirty = false
+  } catch (e) { notify(e.message,true) }
+}
+async function restore(file) {
+  if (!file || !photos.length || busy || (dirty && !confirm("要用草稿替换当前标注吗？"))) return
+  busy = true
+  $("editor").inert = true
+  updateButtons()
+  try {
+    verify(file.size<=512*1024,"文件过大")
+    const data = JSON.parse(await file.text())
+    const isDraft = data.format==="dontlook-draft-1"
+    verify(isDraft || data.version===1 && data.levels?.length===1,"请选择本工具导出的草稿或单关清单")
+    const saved = isDraft ? data : data.levels[0]
+    const values = [data.name,isDraft?data.title:saved.name,saved.id]
+    verify(values.every(v=>typeof v==="string") && values[0].length<=24 && values[1].length<=24 &&
+      /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(values[2]),"关卡信息无效")
+    const items = saved.photos
+    verify(Array.isArray(items) && items.length===photos.length,"图片数量与草稿不同")
+    const matched = photos.map(p=>{
+      const q = items.find(item=>item.path===p.path && item.sha256===p.sha256 && item.ratio===p.ratio)
+      verify(q,p.path+" 与草稿不匹配，请确认文件名和图片内容")
+      verify(Array.isArray(q.zones) && q.zones.length<=8 && q.zones.every(validZone),"草稿中的区域无效")
+      return q.zones
+    })
+    photos.forEach((p,i)=>{p.zones=matched[i];p.history=[]})
+    fields.forEach((k,i)=>$(k).value=values[i])
+    cover = photos.findIndex(p=>p.path===items[0].path)
+    dirty = false
+    go(Math.max(0,photos.findIndex(p=>!p.zones.length)))
+    notify("已恢复标注和封面")
+  } catch (e) {
+    notify("无法恢复　"+e.message,true)
+  } finally {
+    busy = false
+    $("editor").inert = false
+    updateButtons()
+  }
+}
+$("open").onclick = $("start").onclick = ()=>$("files").click()
+$("resume").onclick = ()=>$("draft").click()
+$("files").onchange = e=>{ openPhotos(e.target.files); e.target.value="" }
+$("draft").onchange = e=>{ restore(e.target.files[0]); e.target.value="" }
+for (const k of ["save","csv","publish"]) $(k).onclick = ()=>write(k)
+</script>
+</body>
+</html>

@@ -2,7 +2,7 @@
 
 在 PICO 空间窗口里，用视线完成一场 80 秒的挑战。大厅在 ShareSpace 中打开，进入关卡后切换至 Mixed FullSpace，保留系统窗口栏。
 
-[制作自己的图库](docs/gallery.md)　·　[在线图库清单](dontlook.json)　·　[隐私政策](https://xrclub.allenxiang.top/dontlook/privacy)　·　[素材说明](MEDIA.md)
+[制作自己的图库](docs/gallery.md)　·　[离线标注工具](tools/mark.html)　·　[在线图库清单](dontlook.json)　·　[隐私政策](https://xrclub.allenxiang.top/dontlook/privacy)　·　[素材说明](MEDIA.md)
 
 ## 玩法
 
@@ -27,7 +27,7 @@ Allen-GX/dont-look-challenge-spatial
 
 本仓库的外部图库收录 6 关、180 张已选真人写真，包含泳装题材。它们在仓库的 [workshop](workshop) 目录，由用户主动下载，未打入 APK。第三方关卡只显示当次结算，不参与排行榜。首次使用前请确认内容适合自己，使用你信任的来源。
 
-如果想制作自己的图库，请阅读 [关卡开发指南](docs/gallery.md)。一个公开仓库或静态 HTTPS 目录就能发布，无需搭建应用服务器。图片和标注保存在发布者指定的站点。本应用没有集中投稿、自动发现或转存第三方图库的服务。
+如果想制作自己的图库，请阅读 [关卡开发指南](docs/gallery.md)。下载 [离线标注工具](tools/mark.html)，在浏览器中逐图画框即可导出清单。一个公开仓库或静态 HTTPS 目录就能发布，无需搭建应用服务器。图片和标注保存在发布者指定的站点。本应用没有集中投稿、自动发现或转存第三方图库的服务。
 
 ## 本地构建
 
